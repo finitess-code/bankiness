@@ -315,7 +315,7 @@ components:
     HistoryEntry:
       type: object
       description: One side of a ledger transaction, seen from the account asked about
-      required: [ id, transactionId, type, direction, amount, createdAt ]
+      required: [ id, transactionId, type, direction, amount, balanceAfter, createdAt ]
       properties:
         id:
           type: string

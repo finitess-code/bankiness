@@ -4,7 +4,7 @@
 
 - **Banking**: accounts, balances, money movements and their history. One context, because the balances and the
   ledger must always agree and change in one transaction.
-- **Notifications**: telling account holders that money moved
+- **Notifications**: telling customer accounts that money moved
 
 Notifications reacts to Banking's events (FundsDeposited, FundsWithdrawn, FundsTransferred). It is updated later,
 and Banking does not know about it.
@@ -67,6 +67,7 @@ Aggregates
 - LedgerTransaction (ID, type, time, a debit entry and a credit entry)
     - entry: account number, debit or credit, amount, balance after
 - Notification (event ID, account number, direction: debited/credited, amount, time)
+    - the event ID is the ID of the ledger transaction that caused it
 
 Value objects
 
@@ -79,11 +80,12 @@ Domain service
 - Transfer (moves money between two accounts)
     - deliberately changes two Account aggregates and records the movement in one transaction, which
       breaks the usual one-aggregate-per-transaction rule; accounts are always processed in ascending account number
-      order so concurrent transfers cannot deadlock
+      order (natural String order) so concurrent transfers cannot deadlock
 
 Domain events
 
 - AccountOpened, AccountClosed, FundsDeposited, FundsWithdrawn, FundsTransferred
+- only the three Funds events are published to other contexts
 
 ## Invariants
 
