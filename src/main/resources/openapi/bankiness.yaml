@@ -1,0 +1,381 @@
+openapi: 3.0.3
+info:
+  title: Bankiness API
+  description: Outline of the API described in PRD.md. All amounts are in minor units.
+  version: 0.0.1
+  license:
+    name: MIT License
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Accounts
+  - name: Ledger
+paths:
+  /accounts:
+    post:
+      tags: [ Accounts ]
+      operationId: openAccount
+      summary: Open an account
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201":
+          description: Account opened
+          headers:
+            Location:
+              description: URL of the new account
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/KeyReused"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /accounts/{accountNumber}:
+    get:
+      tags: [ Accounts ]
+      operationId: getAccount
+      summary: Get an account and its balance
+      parameters:
+        - $ref: "#/components/parameters/AccountNumber"
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /accounts/{accountNumber}/close:
+    post:
+      tags: [ Accounts ]
+      operationId: closeAccount
+      summary: Close an account
+      parameters:
+        - $ref: "#/components/parameters/AccountNumber"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Account closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/KeyReused"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /accounts/{accountNumber}/deposits:
+    post:
+      tags: [ Ledger ]
+      operationId: depositFunds
+      summary: Deposit money
+      parameters:
+        - $ref: "#/components/parameters/AccountNumber"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoneyRequest"
+      responses:
+        "200":
+          description: Money deposited
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerTransaction"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/KeyReused"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /accounts/{accountNumber}/withdrawals:
+    post:
+      tags: [ Ledger ]
+      operationId: withdrawFunds
+      summary: Withdraw money
+      parameters:
+        - $ref: "#/components/parameters/AccountNumber"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoneyRequest"
+      responses:
+        "200":
+          description: Money withdrawn
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerTransaction"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/KeyReused"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /accounts/{accountNumber}/transactions:
+    get:
+      tags: [ Ledger ]
+      operationId: getTransactionHistory
+      summary: List transactions, newest first
+      parameters:
+        - $ref: "#/components/parameters/AccountNumber"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          description: nextCursor of the previous page
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "200":
+          description: One page of transactions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionPage"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /transfers:
+    post:
+      tags: [ Ledger ]
+      operationId: transferFunds
+      summary: Transfer money between accounts
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferRequest"
+      responses:
+        "200":
+          description: Money transferred
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerTransaction"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/KeyReused"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated ID of one intended command, reused on retries
+      schema:
+        type: string
+        format: uuid
+    AccountNumber:
+      name: accountNumber
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/AccountNumber"
+  responses:
+    InvalidRequest:
+      description: The request is invalid
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: No such account
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    KeyReused:
+      description: The idempotency key was used with a different request
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Rejected:
+      description: Rejected by a business rule. If several rules fail, the first one in the order defined in DDD.md is reported.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: Temporary failure; retry with the same idempotency key
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    AccountNumber:
+      type: string
+      description: The reserved number 00000000 is never a valid target and is reported as not found
+      pattern: "^[A-Za-z0-9]{8}$"
+      example: a8Kd03Zq
+    Amount:
+      type: integer
+      format: int64
+      description: In minor units. At most 1,000,000 coins (100,000,000 minor units).
+      minimum: 1
+      maximum: 100000000
+    Account:
+      type: object
+      required: [ accountNumber, state, balance ]
+      properties:
+        accountNumber:
+          $ref: "#/components/schemas/AccountNumber"
+        state:
+          type: string
+          enum: [ OPEN, CLOSED ]
+        balance:
+          type: integer
+          format: int64
+          minimum: 0
+    MoneyRequest:
+      type: object
+      required: [ amount ]
+      properties:
+        amount:
+          $ref: "#/components/schemas/Amount"
+    TransferRequest:
+      type: object
+      required: [ sourceAccountNumber, destinationAccountNumber, amount ]
+      properties:
+        sourceAccountNumber:
+          $ref: "#/components/schemas/AccountNumber"
+        destinationAccountNumber:
+          $ref: "#/components/schemas/AccountNumber"
+        amount:
+          $ref: "#/components/schemas/Amount"
+    LedgerTransaction:
+      type: object
+      required: [ id, type, amount, createdAt ]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUIDv7, generated by the server
+        type:
+          type: string
+          enum: [ DEPOSIT, WITHDRAWAL, TRANSFER ]
+        sourceAccountNumber:
+          description: Absent for deposits
+          allOf:
+            - $ref: "#/components/schemas/AccountNumber"
+        destinationAccountNumber:
+          description: Absent for withdrawals
+          allOf:
+            - $ref: "#/components/schemas/AccountNumber"
+        amount:
+          $ref: "#/components/schemas/Amount"
+        createdAt:
+          type: string
+          format: date-time
+    HistoryEntry:
+      type: object
+      description: One side of a ledger transaction, seen from the account asked about
+      required: [ id, transactionId, type, direction, amount, createdAt ]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUIDv7 of the ledger entry
+        transactionId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [ DEPOSIT, WITHDRAWAL, TRANSFER ]
+        direction:
+          type: string
+          enum: [ DEBIT, CREDIT ]
+        amount:
+          $ref: "#/components/schemas/Amount"
+        balanceAfter:
+          type: integer
+          format: int64
+          minimum: 0
+        counterpartyAccountNumber:
+          description: The other account of a transfer. Absent for deposits and withdrawals.
+          allOf:
+            - $ref: "#/components/schemas/AccountNumber"
+        createdAt:
+          type: string
+          format: date-time
+    TransactionPage:
+      type: object
+      required: [ items ]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/HistoryEntry"
+        nextCursor:
+          type: string
+          description: Absent on the last page
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      required: [ title, status, code ]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          enum:
+            - INVALID_REQUEST
+            - ACCOUNT_NOT_FOUND
+            - ACCOUNT_CLOSED
+            - BALANCE_NOT_ZERO
+            - INSUFFICIENT_FUNDS
+            - BALANCE_OVERFLOW
+            - SAME_ACCOUNT
+            - IDEMPOTENCY_KEY_REUSED
+            - TEMPORARILY_UNAVAILABLE

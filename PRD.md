@@ -14,7 +14,8 @@ A simple bank that keeps accounts and moves money between them. The main goal is
 2. Deposit and withdraw money. It appears from and disappears to outside the system.
 3. Transfer money between two existing accounts.
 4. View an account's balance and transaction history.
-5. Notify both accounts of a transfer. Sending a notification means storing it and writing a log line.
+5. Notify the customer accounts involved in every money movement. Sending a notification means storing it and writing
+   a log line.
 
 Business rules and rejections are defined in [DDD.md](DDD.md).
 
@@ -28,7 +29,8 @@ Business rules and rejections are defined in [DDD.md](DDD.md).
 ### Out of scope
 
 FX and multiple currencies, authentication and authorization, KYC and compliance,
-reconciliation with other banks, holds, overdrafts, interest, fees, fraud detection.
+reconciliation with other banks, holds, overdrafts, interest, fees, fraud detection,
+reversing or correcting a movement.
 
 ## 3. Technical proposal
 
@@ -37,7 +39,8 @@ reconciliation with other banks, holds, overdrafts, interest, fees, fraud detect
 - Kotlin on Java 25, Spring Boot 4.2
 - PostgreSQL with Flyway
 - JDBC through `JdbcClient` with hand-written SQL. No JPA, Hibernate or generated queries.
-- Kafka through Spring Cloud Stream, for publishing events from an outbox
+- Kafka through Spring Kafka (`KafkaTemplate`, `@KafkaListener`), for publishing events from an outbox. The relay must
+  act on each broker acknowledgement, which Spring Cloud Stream's `StreamBridge` does not expose.
 - jMolecules annotations for DDD and Hexagonal architecture, verified by jMolecules ArchUnit rules
 - OpenTelemetry to Grafana LGTM
 
@@ -47,28 +50,28 @@ Local infrastructure is in `docker-compose.yml`.
 
 One executable and one database schema.
 
-Three top-level packages, matching the bounded contexts in [DDD.md](DDD.md). Spring Modulith is not used for now.
+Two top-level packages, matching the bounded contexts in [DDD.md](DDD.md). Spring Modulith is not used for now.
 
-| Package        | Owns                                   | Commands                    |
-|----------------|----------------------------------------|-----------------------------|
-| `account`      | account table, lifecycle, balances     | open, close                 |
-| `ledger`       | ledger table, money movements, history | deposit, withdraw, transfer |
-| `notification` | notification table                     | none, reacts to events      |
+| Package        | Owns                                                                | Commands                                 |
+|----------------|---------------------------------------------------------------------|------------------------------------------|
+| `banking`      | account and ledger entry tables, balances, money movements, history | open, close, deposit, withdraw, transfer |
+| `notification` | notification table                                                  | none, reacts to events                   |
 
-- `ledger` calls the public API of `account`, never the other way round.
-- The call is synchronous and in the same database transaction.
-- `notification` learns about transfers only from Kafka messages.
-- ArchUnit rules enforce the dependency directions.
+- Inside `banking` there are two aggregates, `Account` and `LedgerTransaction`, and a `Transfer` domain service.
+- `notification` learns about money movements only from Kafka messages.
+- ArchUnit rules enforce that `banking` and `notification` do not depend on each other.
 - Idempotency handling and the outbox relay are shared technical code, not domain packages.
 
-Each domain package is hexagonal: `domain`, `application` (ports), `adapter/in` (HTTP, Kafka), `adapter/out`
+Each package is hexagonal: `domain`, `application` (ports), `adapter/in` (HTTP, Kafka), `adapter/out`
 (PostgreSQL, outbox).
 
 ### API
 
 API-first: an OpenAPI specification is written first, and the server interfaces are generated from it.
+The specification is `src/main/resources/openapi/bankiness.yaml`. Only interfaces and models are generated.
 
-Commands are synchronous. The response carries the final result:
+Commands are synchronous. The response carries the final result. When several business rules fail, the first one in
+the order defined in [DDD.md](DDD.md) is reported:
 
 | Result                                   | Response                   |
 |------------------------------------------|----------------------------|
@@ -76,64 +79,80 @@ Commands are synchronous. The response carries the final result:
 | Invalid request                          | `400`                      |
 | Business rejection                       | `422`                      |
 | Key reused with a different request      | `409`                      |
+| Account not found on a read              | `404`                      |
 | Temporary failure, such as database down | `503`, retry with same key |
 
 ### Ledger
 
-One append-only table, one row per money movement:
+One append-only table, `ledger_entry`, with two rows per money movement, one debit and one credit:
 
-`id, type, debit_account, credit_account, amount, created_at, reverses_id`
+`id, transaction_id, type, account_number, direction, amount, balance_after, created_at`
 
-- Every row names both sides, so debits and credits are equal by construction.
-- External cash is a reserved account number (`00000000`) with no stored balance.
-- An account balance is stored and updated in the same database transaction as the ledger row.
-- Corrections are new rows that reverse earlier ones.
+- `id` and `transaction_id` are UUIDv7 values generated by the application. Both rows of a movement share
+  `transaction_id`.
+- `balance_after` is the account balance after the entry. It is empty for external cash.
+- Both rows are written in the same database transaction as the balance changes. Entries are never updated or deleted.
+- History for an account is its rows, paged by `id`, newest first, using an index on `(account_number, id)`.
+- External cash is the reserved account number `00000000`. It has no account row, no stored balance and no lock,
+  and is assumed to always have enough money. A deposit debits it and a withdrawal credits it.
+- An account's stored balance equals the `balance_after` of its latest entry.
+- Reversals and corrections are out of scope.
 
 ### Concurrency
 
-No explicit `SELECT ... FOR UPDATE`. Balances change through conditional updates, for example:
+Pessimistic locking, always in the same order:
 
-```sql
-UPDATE account SET balance = balance - :amount
-WHERE number = :number AND state = 'OPEN' AND balance >= :amount
-```
+1. Lock the customer account rows involved with `SELECT ... FOR UPDATE`, in ascending account number order.
+   External cash has no row, so it is never locked and cannot become a hot spot.
+2. Load the accounts, call the domain methods (`debit`, `credit`) and check every rule in memory.
+3. Save the balances, append the two ledger entries (with `balance_after`) and the outbox row, and store the response,
+   in the same transaction.
 
-- Zero updated rows means a rejection. Credits and closing use conditions of the same kind.
-- A transfer updates the two accounts in account number order to avoid deadlocks.
-- If the second update is rejected, the first is rolled back to a savepoint and the rejection is still stored.
-
-The updates still take row locks briefly.
+- A rejection is found before anything is written, so nothing needs to be rolled back.
+- The fixed order prevents deadlocks between opposite transfers such as A to B and B to A.
+- Transfers on the same account queue up on its row lock. The hot account load scenario measures this.
 
 ### Exactly-once processing
 
 - The client sends an idempotency key with every command and reuses it after a timeout or `503`.
-- The server claims the key, changes state and stores the response in one database transaction.
-- A unique constraint on the key makes a concurrent duplicate wait for the first request.
-- A repeated key returns the stored response, including a business rejection.
-- A technical failure rolls back everything, including the key.
+- An `idempotency` table stores, per key: the request (method, path and body), the response and the time.
+  The key is unique across all endpoints.
+- The server first inserts the key with `ON CONFLICT DO NOTHING`. If the key already exists, it compares the stored
+  request with the new one. Equal requests return the stored response, including a business rejection.
+  Different requests return `409`.
+- The key, the state changes and the stored response are saved in one database transaction.
+  A concurrent duplicate waits for the first request to finish before comparing.
+- A technical failure rolls back everything, including the key, so the client can retry.
 - Keys are kept forever.
 
 ### Outbox and notifications
 
-- A transfer writes the balances, the ledger row and a `FundsTransferred` outbox row in one database transaction.
+- Every money movement writes the balances, the ledger entries and one outbox row in the same database transaction.
+  The outbox row has a sequence number that gives the insertion order.
 - The message format is a shared contract, so `notification` does not depend on `ledger` classes.
-- A relay publishes unsent rows to Kafka, keyed by source account, and marks them sent after Kafka confirms.
-- Several instances can relay at once using `FOR UPDATE SKIP LOCKED`. Ordering is then not guaranteed.
-- Delivery is at least once. A unique constraint on event ID and account prevents duplicate notifications.
-- If Kafka is down, transfers still succeed and events wait in the outbox.
+- One relay is active at a time (a PostgreSQL advisory lock; other instances wait as standbys). It reads rows in
+  sequence order and publishes them with `KafkaTemplate`.
+- A row is deleted only when the broker acknowledges its message, in the completion callback of the send future
+  (`whenComplete` on the `CompletableFuture`). A failed send stops the relay at that row and retries it, so order
+  is kept.
+- Messages are keyed by the initiating customer account, so one account's messages stay in order.
+- Delivery is at least once, because a crash can happen between the acknowledgement and the delete.
+  A unique constraint on event ID and account prevents duplicate notifications.
+- If Kafka is down, money movements still succeed and events wait in the outbox.
 - Messages that can never be processed go to a dead-letter topic. Temporary failures are retried.
 
 ### Account numbers
 
-8 random base62 characters, with a unique constraint and a retry on collision.
+8 random base62 characters, with a unique constraint and a retry on collision. `00000000` is never generated.
 
 ### Testing
 
 - Integration tests with Testcontainers.
 - Architecture tests with jMolecules ArchUnit.
-- Concurrency tests for transfers on the same accounts.
-- Outbox tests: Kafka unavailable, redelivered messages, and two running instances.
-- A check that balances match the ledger.
+- Concurrency tests for transfers on the same accounts, including opposite directions (A to B and B to A).
+- Outbox tests: Kafka unavailable, a failed send keeps the order, redelivered messages, and two running instances.
+- A check that every transaction has one debit and one credit of the same amount, and that every account balance
+  equals its credits minus its debits and the `balance_after` of its latest entry.
 
 ### Load and stress tests
 
@@ -157,5 +176,5 @@ No split is planned now. Options, if one is needed:
 
 1. **Stay a modular monolith.** Recommended for this exercise.
 2. **Split `notification`:** the cheapest split, since it only depends on published events.
-3. **Split `account` from `ledger`:** the most expensive. One database transaction becomes a saga, and balances
-   and the ledger are only eventually consistent.
+3. **Split `banking`:** not sensible, because balances and the ledger must commit together. A split would turn one
+   database transaction into a saga and make them only eventually consistent.
