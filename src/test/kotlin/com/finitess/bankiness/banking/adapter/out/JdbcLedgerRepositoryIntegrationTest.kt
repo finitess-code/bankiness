@@ -11,7 +11,7 @@ import com.finitess.bankiness.banking.domain.LedgerEntry
 import com.finitess.bankiness.banking.domain.LedgerTransaction
 import com.finitess.bankiness.banking.domain.Money
 import com.finitess.bankiness.banking.domain.TransactionType
-import com.finitess.bankiness.shared.UuidV7
+import com.finitess.bankiness.shared.uuidV7
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -99,9 +99,9 @@ class JdbcLedgerRepositoryIntegrationTest(
     @Test
     fun `a withdrawal debits the account and credits external cash`() {
         val withdrawal = LedgerTransaction(
-            UuidV7.next(), TransactionType.WITHDRAWAL, now,
-            debit = LedgerEntry(UuidV7.next(), alice, Direction.DEBIT, Money(40), Money(60)),
-            credit = LedgerEntry(UuidV7.next(), AccountNumber.EXTERNAL_CASH, Direction.CREDIT, Money(40), null),
+            uuidV7(), TransactionType.WITHDRAWAL, now,
+            debit = LedgerEntry(uuidV7(), alice, Direction.DEBIT, Money(40), Money(60)),
+            credit = LedgerEntry(uuidV7(), AccountNumber.EXTERNAL_CASH, Direction.CREDIT, Money(40), null),
         )
         ledger.append(withdrawal)
 
@@ -148,9 +148,9 @@ class JdbcLedgerRepositoryIntegrationTest(
     }
 
     private fun deposit(account: AccountNumber, amount: Long, balanceAfter: Long) = LedgerTransaction(
-        UuidV7.next(), TransactionType.DEPOSIT, now,
-        debit = LedgerEntry(UuidV7.next(), AccountNumber.EXTERNAL_CASH, Direction.DEBIT, Money(amount), null),
-        credit = LedgerEntry(UuidV7.next(), account, Direction.CREDIT, Money(amount), Money(balanceAfter)),
+        uuidV7(), TransactionType.DEPOSIT, now,
+        debit = LedgerEntry(uuidV7(), AccountNumber.EXTERNAL_CASH, Direction.DEBIT, Money(amount), null),
+        credit = LedgerEntry(uuidV7(), account, Direction.CREDIT, Money(amount), Money(balanceAfter)),
     )
 
     private fun transfer(
@@ -161,8 +161,8 @@ class JdbcLedgerRepositoryIntegrationTest(
         toBalanceAfter: Long,
     ) =
         LedgerTransaction(
-            UuidV7.next(), TransactionType.TRANSFER, now,
-            debit = LedgerEntry(UuidV7.next(), from, Direction.DEBIT, Money(amount), Money(fromBalanceAfter)),
-            credit = LedgerEntry(UuidV7.next(), to, Direction.CREDIT, Money(amount), Money(toBalanceAfter)),
+            uuidV7(), TransactionType.TRANSFER, now,
+            debit = LedgerEntry(uuidV7(), from, Direction.DEBIT, Money(amount), Money(fromBalanceAfter)),
+            credit = LedgerEntry(uuidV7(), to, Direction.CREDIT, Money(amount), Money(toBalanceAfter)),
         )
 }
