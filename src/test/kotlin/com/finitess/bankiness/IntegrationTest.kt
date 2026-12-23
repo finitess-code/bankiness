@@ -1,15 +1,8 @@
 package com.finitess.bankiness
 
-import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 
+@SpringBootTest(properties = ["spring.testcontainers.beans.startup=parallel"])
 @Import(TestcontainersConfiguration::class)
-@SpringBootTest
-class BankinessApplicationTests {
-
-	@Test
-	fun contextLoads() {
-	}
-
-}
+annotation class IntegrationTest

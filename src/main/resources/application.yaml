@@ -1,3 +1,18 @@
 spring:
   application:
     name: bankiness
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/bankiness}
+    username: ${DB_USER:bankiness}
+    password: ${DB_PASSWORD:bankiness}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # a message is only acknowledged when all in-sync replicas have it, and a retry cannot duplicate it
+      acks: all
+      properties:
+        enable.idempotence: true
+
+bankiness:
+  outbox:
+    topic: bankiness.funds-events
