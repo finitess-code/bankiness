@@ -1,13 +1,12 @@
 # DDD exercise
 
-## Bounded contexts (proposed)
+## Bounded context
 
 - **Banking**: accounts, balances, money movements and their history. One context, because the balances and the
   ledger must always agree and change in one transaction.
-- **Notifications**: telling customer accounts that money moved
 
-Notifications reacts to Banking's events (FundsDeposited, FundsWithdrawn, FundsTransferred). It is updated later,
-and Banking does not know about it.
+Banking publishes FundsDeposited, FundsWithdrawn and FundsTransferred for other systems. It does not know who consumes
+them.
 
 ## Event Storming
 
@@ -30,11 +29,6 @@ Rules are checked in this order, and the first one that fails is reported:
 4. insufficient funds, or a non-zero balance on close
 5. the balance would overflow
 
-### Policies
-
-- whenever FundsDeposited, FundsWithdrawn or FundsTransferred, notify each customer account involved (one for a deposit
-  or withdrawal, two for a transfer)
-
 ### Queries
 
 - Balance
@@ -56,7 +50,6 @@ Rules are checked in this order, and the first one that fails is reported:
 - **Credit**: the side of a movement that increases a customer balance
 - **Deposit / Withdrawal**: money entering / leaving the bank
 - **Transfer**: a debit of the source account and a credit of the destination account
-- **Notification**: a message to one customer account about a money movement it took part in
 
 ## Building blocks
 
@@ -66,8 +59,6 @@ Aggregates
     - open(), close(), credit(amount), debit(amount)
 - LedgerTransaction (ID, type, time, a debit entry and a credit entry)
     - entry: account number, debit or credit, amount, balance after
-- Notification (event ID, account number, direction: debited/credited, amount, time)
-    - the event ID is the ID of the ledger transaction that caused it
 
 Value objects
 
@@ -85,7 +76,7 @@ Domain service
 Domain events
 
 - AccountOpened, AccountClosed, FundsDeposited, FundsWithdrawn, FundsTransferred
-- only the three Funds events are published to other contexts
+- only the three Funds events are published; each has an event ID, which is the ID of its ledger transaction
 
 ## Invariants
 
@@ -93,5 +84,5 @@ Domain events
 - every ledger transaction has one debit entry and one credit entry, for different accounts and the same amount
 - ledger transactions are never edited or deleted
 - an account's balance equals its credits minus its debits, and the balance after its latest entry
-- every money movement eventually produces exactly one notification for each customer account involved
+- every money movement is eventually published at least once, always with the same event ID
 - external cash never rejects a movement for lack of funds

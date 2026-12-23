@@ -14,8 +14,7 @@ A simple bank that keeps accounts and moves money between them. The main goal is
 2. Deposit and withdraw money. It appears from and disappears to outside the system.
 3. Transfer money between two existing accounts.
 4. View an account's balance and transaction history.
-5. Notify the customer accounts involved in every money movement. Sending a notification means storing it and writing
-   a log line.
+5. Publish an event to Kafka for every money movement, with a unique event ID.
 
 Business rules and rejections are defined in [DDD.md](DDD.md).
 
@@ -30,7 +29,7 @@ Business rules and rejections are defined in [DDD.md](DDD.md).
 
 FX and multiple currencies, authentication and authorization, KYC and compliance,
 reconciliation with other banks, holds, overdrafts, interest, fees, fraud detection,
-reversing or correcting a movement.
+reversing or correcting a movement, consuming the published events (for example, to notify customers).
 
 ## 3. Technical proposal
 
@@ -50,20 +49,17 @@ Local infrastructure is in `docker-compose.yml`.
 
 One executable and one database schema.
 
-Two top-level packages, matching the bounded contexts in [DDD.md](DDD.md). Spring Modulith is not used for now.
+One domain package, matching the bounded context in [DDD.md](DDD.md). Spring Modulith is not used for now.
 
-| Package        | Owns                                                                | Commands                                 |
-|----------------|---------------------------------------------------------------------|------------------------------------------|
-| `banking`      | account and ledger entry tables, balances, money movements, history | open, close, deposit, withdraw, transfer |
-| `notification` | notification table                                                  | none, reacts to events                   |
+| Package   | Owns                                                                | Commands                                 |
+|-----------|---------------------------------------------------------------------|------------------------------------------|
+| `banking` | account and ledger entry tables, balances, money movements, history | open, close, deposit, withdraw, transfer |
 
 - Inside `banking` there are two aggregates, `Account` and `LedgerTransaction`, and a `Transfer` domain service.
-- `notification` learns about money movements only from Kafka messages.
-- ArchUnit rules enforce that `banking` and `notification` do not depend on each other.
 - Idempotency handling and the outbox relay are shared technical code, not domain packages.
 
-Each package is hexagonal: `domain`, `application` (ports), `adapter/in` and `adapter/out`.
-`banking` has HTTP in and PostgreSQL and the outbox out. `notification` has Kafka in and PostgreSQL out.
+`banking` is hexagonal: `domain`, `application` (ports), `adapter/in` (HTTP) and `adapter/out` (PostgreSQL and the
+outbox).
 
 ### API
 
@@ -129,23 +125,24 @@ Pessimistic locking, always in the same order:
   if the state has changed meanwhile.
 - Keys are kept forever.
 
-### Outbox and notifications
+### Outbox
 
 - Every money movement writes the balances, the ledger entries and one outbox row in the same database transaction.
   The outbox row has a sequence number that gives the insertion order, and an `event_id`, which is the ledger
   transaction ID.
-- The message format is a shared contract, so `notification` does not depend on `banking` classes.
+- The message format is a public contract, kept separate from the `banking` domain classes.
 - One relay is active at a time (a PostgreSQL advisory lock; other instances wait as standbys). It reads rows in
   sequence order and publishes them with `KafkaTemplate`.
 - A row is deleted only when the broker acknowledges its message, in the completion callback of the send future
   (`whenComplete` on the `CompletableFuture`). A failed send stops the relay at that row and retries it, so order
   is kept.
-- Messages are keyed by the initiating customer account, so one account's messages stay in order.
+- Messages are keyed by the initiating customer account, so the movements an account initiates stay in order.
+  An incoming transfer is keyed by the source account, so it can arrive out of order with the destination account's own
+  movements. Consumers must not rebuild balances from the order of the messages.
 - Delivery is at least once, because a crash can happen between the acknowledgement and the delete.
-  The notification table has `event_id`, `account_number`, `direction`, `amount` and `created_at`, with a unique
-  constraint on `(event_id, account_number)` that prevents duplicate notifications.
+  Every message carries its `eventId`, which stays the same when the message is sent again. Consumers are responsible
+  for using it to ignore duplicates.
 - If Kafka is down, money movements still succeed and events wait in the outbox.
-- Messages that can never be processed go to a dead-letter topic. Temporary failures are retried.
 
 ### Account numbers
 
@@ -156,7 +153,8 @@ Pessimistic locking, always in the same order:
 - Integration tests with Testcontainers.
 - Architecture tests with jMolecules ArchUnit.
 - Concurrency tests for transfers on the same accounts, including opposite directions (A to B and B to A).
-- Outbox tests: Kafka unavailable, a failed send keeps the order, redelivered messages, and two running instances.
+- Outbox tests: Kafka unavailable, a failed send keeps the order, a message sent again keeps its `eventId`, and
+  two running instances.
 - A check that every transaction has one debit and one credit of the same amount, and that every account balance
   equals its credits minus its debits and the `balance_after` of its latest entry.
 
@@ -173,7 +171,7 @@ The goal is a recorded baseline. No targets are set before it exists. Gatling is
 | Kafka outage    | the outbox fills, then drains without loss      |
 | Ramp to failure | the breaking point and recovery                 |
 
-Record: throughput, p95 and p99 latency, notification lag, errors, and the hardware and settings used. Run the balance
+Record: throughput, p95 and p99 latency, outbox lag, errors, and the hardware and settings used. Run the balance
 check after every run.
 
 ## 4. Bounded contexts and later splitting
@@ -181,6 +179,5 @@ check after every run.
 No split is planned now. Options, if one is needed:
 
 1. **Stay a modular monolith.** Recommended for this exercise.
-2. **Split `notification`:** the cheapest split, since it only depends on published events.
-3. **Split `banking`:** not sensible, because balances and the ledger must commit together. A split would turn one
+2. **Split `banking`:** not sensible, because balances and the ledger must commit together. A split would turn one
    database transaction into a saga and make them only eventually consistent.
