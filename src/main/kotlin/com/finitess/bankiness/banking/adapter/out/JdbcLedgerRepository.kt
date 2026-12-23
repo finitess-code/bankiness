@@ -8,13 +8,12 @@ import com.finitess.bankiness.banking.domain.LedgerEntry
 import com.finitess.bankiness.banking.domain.LedgerTransaction
 import com.finitess.bankiness.banking.domain.Money
 import com.finitess.bankiness.banking.domain.TransactionType
-import com.finitess.bankiness.shared.getInstant
-import com.finitess.bankiness.shared.getUuid
-import com.finitess.bankiness.shared.toDb
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @SecondaryAdapter
@@ -42,7 +41,7 @@ class JdbcLedgerRepository(private val jdbc: JdbcClient) : LedgerRepository {
             .param("direction", entry.direction.name)
             .param("amount", entry.amount.minor)
             .param("balanceAfter", entry.balanceAfter?.minor, java.sql.Types.BIGINT)
-            .param("createdAt", transaction.createdAt.toDb())
+            .param("createdAt", transaction.createdAt.atOffset(ZoneOffset.UTC))
             .update()
     }
 
@@ -65,14 +64,14 @@ class JdbcLedgerRepository(private val jdbc: JdbcClient) : LedgerRepository {
 
         val ROW = RowMapper { rs, _ ->
             HistoryEntry(
-                id = rs.getUuid("id"),
-                transactionId = rs.getUuid("transaction_id"),
+                id = rs.getObject("id", UUID::class.java),
+                transactionId = rs.getObject("transaction_id", UUID::class.java),
                 type = TransactionType.valueOf(rs.getString("type")),
                 direction = Direction.valueOf(rs.getString("direction")),
                 counterparty = AccountNumber(rs.getString("counterparty_account")),
                 amount = Money(rs.getLong("amount")),
                 balanceAfter = Money(rs.getLong("balance_after")),
-                createdAt = rs.getInstant("created_at"),
+                createdAt = rs.getObject("created_at", OffsetDateTime::class.java).toInstant(),
             )
         }
     }
