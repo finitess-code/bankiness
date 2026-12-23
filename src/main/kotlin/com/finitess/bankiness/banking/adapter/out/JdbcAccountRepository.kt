@@ -44,6 +44,7 @@ class JdbcAccountRepository(private val jdbc: JdbcClient) : AccountRepository {
     }
 
     private fun select(number: AccountNumber, lock: Boolean): Account? {
+        if (number.isExternalCash) return null
         val query = "SELECT account_number, state, balance FROM account WHERE account_number = :number"
         return jdbc.sql(if (lock) "$query FOR UPDATE" else query)
             .param("number", number.value)

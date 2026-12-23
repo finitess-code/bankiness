@@ -72,9 +72,25 @@ class JdbcAccountRepositoryIntegrationTest(
     }
 
     @Test
-    fun `the database refuses an account row for external cash`() {
+    fun `external cash has a row but is not found as an account`() {
+        val rows = jdbc.sql("SELECT count(*) FROM account WHERE account_number = '00000000'")
+            .query(Int::class.java).single()
+        assertEquals(1, rows)
+        assertNull(accounts.find(AccountNumber.EXTERNAL_CASH))
+        assertNull(accounts.findForUpdate(AccountNumber.EXTERNAL_CASH))
+    }
+
+    @Test
+    fun `the database refuses a balance for external cash`() {
         assertFailsWith<DataIntegrityViolationException> {
-            jdbc.sql("INSERT INTO account (account_number, state, balance) VALUES ('00000000', 'OPEN', 0)").update()
+            jdbc.sql("UPDATE account SET balance = 0 WHERE account_number = '00000000'").update()
+        }
+    }
+
+    @Test
+    fun `the database refuses a customer account without a balance`() {
+        assertFailsWith<DataIntegrityViolationException> {
+            jdbc.sql("INSERT INTO account (account_number, state) VALUES ('AAAAAAAA', 'OPEN')").update()
         }
     }
 

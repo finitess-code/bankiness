@@ -91,9 +91,11 @@ One append-only table, `ledger_entry`, with two rows per money movement, one deb
   so history needs no join.
 - Both rows are written in the same database transaction as the balance changes. Entries are never updated or deleted.
 - History for an account is its rows, paged by `id`, newest first, using an index on `(account_number, id)`.
-- External cash is the reserved account number `00000000`. It has no account row, no stored balance and no lock,
-  and is assumed to always have enough money. A deposit debits it and a withdrawal credits it.
-- An account's stored balance equals the `balance_after` of its latest entry.
+- External cash is the reserved account number `00000000`. A Flyway migration creates its `account` row, so
+  `account_number` and `counterparty_account` are foreign keys to `account`. The row has no stored balance and is never
+  updated or locked for update. It is assumed to always have enough money. A deposit debits it and a withdrawal credits
+  it. Account queries skip it, so for customers it does not exist.
+- A customer account's stored balance equals the `balance_after` of its latest entry.
 - Reversals and corrections are out of scope.
 
 ### Concurrency
@@ -101,7 +103,8 @@ One append-only table, `ledger_entry`, with two rows per money movement, one deb
 Pessimistic locking, always in the same order:
 
 1. Sort the customer account numbers involved in natural String order, then lock the rows one at a time in that
-   order with `SELECT ... FOR UPDATE`. External cash has no row, so it is never locked and cannot become a hot spot.
+   order with `SELECT ... FOR UPDATE`. External cash is never locked this way.
+   The foreign key check takes only a shared lock on its row, so deposits and withdrawals do not wait for each other.
 2. Load the accounts, call the domain methods (`debit`, `credit`) and check every rule in memory.
 3. Save the balances, append the two ledger entries (with `balance_after`), the outbox row and the idempotency
    record, in the same transaction.
@@ -155,8 +158,8 @@ Pessimistic locking, always in the same order:
 - Concurrency tests for transfers on the same accounts, including opposite directions (A to B and B to A).
 - Outbox tests: Kafka unavailable, a failed send keeps the order, a message sent again keeps its `eventId`, and
   two running instances.
-- A check that every transaction has one debit and one credit of the same amount, and that every account balance
-  equals its credits minus its debits and the `balance_after` of its latest entry.
+- A check that every transaction has one debit and one credit of the same amount, and that every customer account
+  balance equals its credits minus its debits and the `balance_after` of its latest entry.
 
 ### Load and stress tests
 

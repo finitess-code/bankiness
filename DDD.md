@@ -44,8 +44,8 @@ Rules are checked in this order, and the first one that fails is reported:
 - **Amount**: money moved by a command, in minor units, greater than zero and at most 100,000,000 (1,000,000 coins)
 - **Ledger transaction**: the record of one money movement, made of two ledger entries
 - **Ledger entry**: one side of a movement: a debit or a credit of one account, with the balance after it
-- **External cash**: the reserved account `00000000` on the other side of deposits and withdrawals; it has no stored
-  balance, no state and no commands, and is assumed to always have enough money
+- **External cash**: the reserved account `00000000` on the other side of deposits and withdrawals; it is not a customer
+  account: it has no balance and accepts no commands, and is assumed to always have enough money
 - **Debit**: the side of a movement that decreases a customer balance
 - **Credit**: the side of a movement that increases a customer balance
 - **Deposit / Withdrawal**: money entering / leaving the bank
@@ -83,6 +83,7 @@ Domain events
 - a balance is never negative
 - every ledger transaction has one debit entry and one credit entry, for different accounts and the same amount
 - ledger transactions are never edited or deleted
-- an account's balance equals its credits minus its debits, and the balance after its latest entry
+- every ledger entry belongs to an existing account, a customer account or external cash
+- a customer account's balance equals its credits minus its debits, and the balance after its latest entry
 - every money movement is eventually published at least once, always with the same event ID
 - external cash never rejects a movement for lack of funds
