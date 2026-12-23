@@ -4,24 +4,30 @@ CREATE TABLE account
 (
     account_number VARCHAR(8)  NOT NULL PRIMARY KEY,
     state          VARCHAR(20) NOT NULL,
-    balance        BIGINT      NOT NULL,
+    balance        BIGINT,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT account_number_format CHECK (account_number ~ '^[A-Za-z0-9]{8}$' AND account_number <> '00000000'),
+    CONSTRAINT account_number_format CHECK (account_number ~ '^[A-Za-z0-9]{8}$'),
     CONSTRAINT account_state_valid CHECK (state IN ('OPEN', 'CLOSED')),
-    CONSTRAINT account_balance_not_negative CHECK (balance >= 0)
+    CONSTRAINT account_balance_not_negative CHECK (balance >= 0),
+    -- only external cash has no stored balance
+    CONSTRAINT account_balance_present CHECK ((balance IS NULL) = (account_number = '00000000'))
 );
 
+-- External cash, the other side of every deposit and withdrawal. Never lock or update this row:
+-- all deposits and withdrawals reference it.
+INSERT INTO account (account_number, state, balance)
+VALUES ('00000000', 'OPEN', NULL);
+
 -- Two rows per money movement, one DEBIT and one CREDIT, sharing transaction_id.
--- No foreign key on account_number: external cash (00000000) has no account row.
 -- Rows are only ever inserted.
 CREATE TABLE ledger_entry
 (
     id                   UUID        NOT NULL PRIMARY KEY,
     transaction_id       UUID        NOT NULL,
     type                 VARCHAR(20) NOT NULL,
-    account_number       VARCHAR(8)  NOT NULL,
-    counterparty_account VARCHAR(8)  NOT NULL,
+    account_number       VARCHAR(8)  NOT NULL REFERENCES account (account_number),
+    counterparty_account VARCHAR(8)  NOT NULL REFERENCES account (account_number),
     direction            VARCHAR(20) NOT NULL,
     amount               BIGINT      NOT NULL,
     balance_after        BIGINT,
